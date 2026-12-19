@@ -1,0 +1,47 @@
+{
+  "name": "qnook-rooms",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Watch YouTube in sync with friends: shared rooms, queue and chat.",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22.19",
+    "npm": ">=11"
+  },
+  "scripts": {
+    "dev:web": "npm run dev -w @qnook-rooms/web",
+    "dev:rooms": "npm run dev -w @qnook-rooms/rooms",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "eslint .",
+    "test": "npm run test --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present",
+    "test:e2e": "playwright test",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "eslint": "10.17.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.76.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261216.1": true
+  },
+  "packageManager": "npm@11.21.3",
+  "contributors": [
+    {
+      "name": "Jynxx",
+      "url": "https://github.com/thejynxx"
+    },
+    {
+      "name": "Nandani",
+      "url": "https://github.com/Nandani-9"
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+# Copy to .dev.vars for `wrangler dev`. Never commit .dev.vars.
+# Shared with the website; used from phase 5 to check room tickets.
+ROOM_TICKET_SECRET=change-me-to-a-long-random-string

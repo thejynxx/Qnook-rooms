@@ -1,0 +1,23 @@
+{
+  "name": "@qnook-rooms/rooms",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "types": "wrangler types"
+  },
+  "dependencies": {
+    "@qnook-rooms/protocol": "0.0.1"
+  },
+  "devDependencies": {
+    "wrangler": "4.176.0",
+    "@cloudflare/vitest-plugin": "1.13.0",
+    "vitest": "4.1.12",
+    "typescript": "5.9.3"
+  }
+}
