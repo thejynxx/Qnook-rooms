@@ -126,11 +126,14 @@ export class Room extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  /** The first person in becomes host. The room's owner takes it back if the current host isn't here. */
+  /**
+   * The first person in becomes host, and so does anyone who joins while the host is away, so a room
+   * is never left with nobody able to control it. (Phase 6 also hands host on when the host leaves.)
+   */
   private claimHostOnJoin(identity: Identity): boolean {
     const { hostId } = this.state;
     if (hostId === identity.userId) return false;
-    const claim = hostId === null || (identity.role === 'host' && !this.isConnected(hostId));
+    const claim = hostId === null || !this.isConnected(hostId);
     if (claim) this.save(change(this.state, { hostId: identity.userId }));
     return claim;
   }

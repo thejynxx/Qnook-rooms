@@ -15,6 +15,12 @@ export default function Home() {
         <p className="mt-4 max-w-xl text-lg text-ink-2">
           Friends join your room from a link and see the same video at the same moment, with a shared queue and chat.
         </p>
+        <a
+          href="/rooms/new"
+          className="mt-8 inline-block rounded-full bg-accent px-6 py-3 font-bold text-on-accent hover:brightness-110"
+        >
+          Start a room
+        </a>
       </section>
       <section aria-label="How it works" className="grid gap-2 sm:grid-cols-3">
         {steps.map((step, i) => (

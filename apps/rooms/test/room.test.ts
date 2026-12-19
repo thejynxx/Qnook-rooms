@@ -146,6 +146,15 @@ describe('joining', () => {
     expect(bob.state?.hostId).toBe('alice');
   });
 
+  it('makes a newcomer host when the host has left', async () => {
+    const room = newRoom();
+    const first = await join(room, 'first');
+    first.close();
+    await new Promise((r) => setTimeout(r, 50));
+    const second = await join(room, 'second');
+    expect(second.state?.hostId).toBe('second');
+  });
+
   it('lets the owner take host back when the current host has left', async () => {
     const room = newRoom();
     const bob = await join(room, 'bob'); // First in, so host.
@@ -538,7 +547,7 @@ describe('restarts and hibernation', () => {
 
     await evictDurableObject(env.ROOM.getByName(room), { webSockets: 'close' });
     const carol = await join(room, 'carol');
-    expect(carol.snapshot?.state).toMatchObject({ videoId: VIDEOS.one, hostId: 'alice' });
+    expect(carol.snapshot?.state).toMatchObject({ videoId: VIDEOS.one, hostId: 'carol' }); // Alice left, so Carol is host.
     expect(carol.snapshot?.state.version).toBeGreaterThanOrEqual(version);
     expect(carol.snapshot?.queue.map((i) => i.videoId)).toEqual([VIDEOS.two]);
     expect(carol.snapshot?.chat.map((m) => m.text)).toEqual(['still here']);

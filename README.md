@@ -2,7 +2,7 @@
 
 **Watch YouTube together, in sync.** Friends sign in with Google, join a room from a link, and see the same video at the same moment, with a shared queue and chat.
 
-> **Status: phase 2 of 7 (sync engine).** The room server runs rooms end to end, and the sync engine keeps players together: in a simulation of 5 people on 50–300 ms connections with clocks up to 10 s off, every player stays within 0.8 s of the others. The room page with the YouTube player comes in phase 3. See [the plan](#roadmap).
+> **Status: phase 3 of 7 (room page).** Rooms work in the browser with the real YouTube player: play, pause and seek stay in sync across windows. Sign-in is a local pretend sign-in for now (Google sign-in is phase 5), so rooms run on your own computer only. See [the plan](#roadmap).
 
 Independent open-source project. Not affiliated with Google or YouTube.
 
@@ -22,32 +22,32 @@ Requires Node.js 22.19 or newer (Wrangler refuses older versions; Node 24 LTS wo
 
 ```bash
 npm install
-cp apps/web/.env.example apps/web/.env.local
-cp apps/rooms/.dev.vars.example apps/rooms/.dev.vars
+cp apps/web/.env.example apps/web/.env.local          # Windows: copy apps\web\.env.example apps\web\.env.local
+cp apps/rooms/.dev.vars.example apps/rooms/.dev.vars  # Windows: copy apps\rooms\.dev.vars.example apps\rooms\.dev.vars
 
-npm run dev:rooms   # room server on http://localhost:8787
-npm run dev:web     # website on http://localhost:3000
+npm run dev:rooms   # terminal 1: room server on http://localhost:8787
+npm run dev:web     # terminal 2: website on http://localhost:3000
 ```
 
-With the room server running, see a room in action from a second terminal:
+Open http://localhost:3000, press **Start a room**, pick a name, then paste the room link into a **new** tab (or another browser) and pick a second name. Each tab is its own person; "Duplicate tab" copies the first person instead. Tap **Join playback** in both, paste a YouTube link, and press **Play now**.
+
+The two example files hold the same development-only secret, which is how the website's room tickets pass the room server's check. Never use it outside your own computer.
+
+Without a browser, see a room or the sync engine at work from a terminal:
 
 ```bash
-npm run demo:rooms  # Alice (host) and Bob join a room, play, pause, queue, chat and more
+npm run demo:rooms  # Alice (host) and Bob join a room, play, pause, queue, chat and more (needs dev:rooms running)
+npm run demo:sync   # 5 simulated people kept in sync, second by second (SEED=2 for different connections)
 ```
 
-And watch the sync engine keep 5 simulated people together, second by second (no server needed):
-
-```bash
-npm run demo:sync   # SEED=2 npm run demo:sync for a different set of connections
-```
-
-Phases 0 to 4 need no accounts. Google, Neon, Cloudflare and Vercel setup comes in phase 5 and 7.
+Phases 0 to 4 need no accounts. Google, Neon, Cloudflare and Vercel setup comes in phases 5 and 7.
 
 ## Checks
 
 ```bash
 npm run check       # type-check, lint, unit tests (including the Durable Object in workerd), build
-npm run build && npm run test:e2e   # browser tests; set CHROME_PATH to use a local Chrome
+npm run build && npm run test:e2e   # browser tests: production pages, plus two windows in one room
+                                    # (starts its own servers; set CHROME_PATH to use a local Chrome)
 ```
 
 After editing `apps/rooms/wrangler.jsonc`, regenerate the Worker types with `npm run types -w @qnook-rooms/rooms`.
@@ -57,7 +57,7 @@ After editing `apps/rooms/wrangler.jsonc`, regenerate the Worker types with `npm
 - [x] **0. Setup:** monorepo, room server skeleton with clock-sync ping, home page, tests and CI
 - [x] **1. Room server:** state, intents, permissions, versioning, snapshots, rate limits
 - [x] **2. Sync engine:** expected position, drift correction, latency simulation
-- [ ] **3. Room page:** embedded YouTube player, Join playback, synced controls
+- [x] **3. Room page:** embedded YouTube player, Join playback, synced controls
 - [ ] **4. Queue, chat and presence**
 - [ ] **5. Google sign-in, rooms and room tickets**
 - [ ] **6. Reconnects and host controls**
@@ -98,6 +98,8 @@ The room answers with a `snapshot` on connect, then `state`, `queue`, `chat`, `m
 - Google sign-in asks only for name, email and profile photo. Other people in a room see your name and photo, never your email.
 - Each room keeps its own chat (the last 200 messages), queue and list of removed people, and nothing else.
 - Joining a room takes a signed ticket that lasts 60 seconds, works once, and only for that room.
+- The YouTube player runs in privacy-enhanced mode (youtube-nocookie.com).
+- Every page has a strict Content-Security-Policy with a fresh nonce, so only the site's own scripts and YouTube's player can run.
 - Chat is shown as plain text, every message is checked, and every connection is rate-limited.
 - Found a security problem? Please open a private security advisory on GitHub rather than a public issue.
 

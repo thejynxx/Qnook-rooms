@@ -4,7 +4,7 @@ Website where friends watch YouTube in sync, with a shared queue and chat. The f
 
 ## Current phase
 
-**Phase 2 (sync engine) is done.** Next: phase 3, the room page (embedded YouTube player behind a PlayerPort adapter, Join playback, controls, dev sign-in, full CSP). Stop at the end of each phase and give the user steps to try it.
+**Phase 3 (room page) is done.** Next: phase 4, queue, chat and presence (queue panel with reorder/remove, chat, member badges, a 3-client Playwright test with the fake player). Stop at the end of each phase and give the user steps to try it.
 
 ## Commands
 
@@ -25,7 +25,12 @@ Website where friends watch YouTube in sync, with a shared queue and chat. The f
 - `apps/rooms/src`: `index.ts` (routing, ticket check with jose, passes identity to the room in a header it rebuilds), `room.ts` (the `Room` Durable Object: intents, permissions, versioning, broadcasts, presence from WebSocket attachments), `store.ts` (SQLite: state, queue, chat, bans), `oembed.ts` (titles), `rate-limit.ts`.
 - `apps/rooms/test`: tests run in workerd through `@cloudflare/vitest-plugin`; `fixtures.ts` holds the test secret and a fake oEmbed served via Miniflare's `outboundService`, so tests never touch the network. `evictDurableObject` covers restarts and hibernation.
 - `apps/web`: Next.js App Router, Tailwind 4 with the Grove palette in `app/globals.css`, Figtree from `@fontsource-variable/figtree`.
-- `e2e`: Playwright tests against the built website.
+  - `proxy.ts`: per-request CSP nonce (Next 16 "proxy", formerly middleware); 404s malformed room links. Root layout awaits `connection()` so every page renders per request.
+  - `lib/server-env.ts`: `DEV_SIGN_IN` (true only under `next dev`; constant-folded away in builds), `ticketSecret()`, `isSameOrigin()`.
+  - `lib/dev-identity.ts` + `app/api/dev/sign-in`: local pretend sign-in. Tokens live in sessionStorage per tab and are signed with a key derived from the ticket secret, so they are never valid tickets.
+  - `app/api/rooms/[slug]/ticket`: signs single-use 60 s tickets (role `member` until phase 5 adds owners).
+  - `app/rooms/[slug]/room-client.tsx`: the room page. `lib/room-session.ts` (WebSocket + SyncController, no React), `lib/youtube.ts` (IFrame API → PlayerPort, youtube-nocookie), `lib/fake-player.ts` (test player, `?player=fake`, dev only).
+- `e2e`: Playwright. `home.spec.ts` runs against the production build (:3000); `room.spec.ts` against `next dev` (:3001) and `wrangler dev` (:8787), all started by `playwright.config.ts` with a test-only secret.
 
 ## Protocol decisions
 
@@ -34,6 +39,13 @@ Website where friends watch YouTube in sync, with a shared queue and chat. The f
 - The first person in becomes host. A ticket with role `host` (the owner) takes host back only if the current host isn't connected. Host hand-off after 30 s away is phase 6.
 - A host adding the first video to an empty room loads it paused rather than queueing it.
 - Newcomers get the snapshot only; join broadcasts skip them.
+- Anyone who joins while the host isn't connected becomes host (so a room is never stuck without control).
+
+## YouTube player notes
+
+- `seekTo` on a cued video starts playback, so the adapter re-cues instead. A cued video reports time 0, so the adapter remembers the cue position.
+- The IFrame API has no ad events: "ad" status is never reported yet. Revisit if a reliable signal exists.
+- My sandbox can't reach YouTube; real-player behaviour must be checked by the user by hand each phase.
 
 ## Sync numbers (packages/protocol/src/sync/drift.ts)
 
