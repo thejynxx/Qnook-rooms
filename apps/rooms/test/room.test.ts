@@ -5,6 +5,7 @@ import {
   CHAT_HISTORY,
   CHAT_MAX_LENGTH,
   CLOSE_REMOVED,
+  CLOSE_ROOM_DELETED,
   PROTOCOL_VERSION,
   QUEUE_MAX,
   SNAPSHOT_CHAT,
@@ -569,5 +570,43 @@ describe('restarts and hibernation', () => {
       ['alice', true, 'idle'],
       ['bob', false, 'buffering'],
     ]);
+  });
+});
+
+describe('purging a deleted room', () => {
+  async function purgeToken(room: string, patch: Record<string, unknown> = {}, secret = TEST_SECRET): Promise<string> {
+    const now = Math.floor(Date.now() / 1000);
+    return new SignJWT({ purpose: 'purge', room, ...patch })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setJti(crypto.randomUUID())
+      .setIssuedAt(now)
+      .setExpirationTime(now + 60)
+      .sign(new TextEncoder().encode(secret));
+  }
+  const purge = (room: string, token: string, method = 'POST') =>
+    exports.default.fetch(`http://rooms.test/rooms/${room}/purge`, { method, headers: { Authorization: `Bearer ${token}` } });
+
+  it('erases the room and disconnects everyone', async () => {
+    const { room, alice, bob } = await withVideo();
+    alice.send({ type: 'chat', text: 'secret plans' });
+    await alice.next('chat');
+    const res = await purge(room, await purgeToken(room));
+    expect(res.status).toBe(204);
+    expect((await alice.closedWith()).code).toBe(CLOSE_ROOM_DELETED);
+    expect((await bob.closedWith()).code).toBe(CLOSE_ROOM_DELETED);
+    const carol = await join(room, 'carol');
+    expect(carol.snapshot?.chat).toEqual([]);
+    expect(carol.snapshot?.state.videoId).toBeNull();
+  });
+
+  it('refuses tickets, other rooms, forged and reused tokens, and other methods', async () => {
+    const room = newRoom();
+    const ticket = await makeTicket({ room, userId: 'u' });
+    expect((await purge(room, ticket)).status).toBe(401);
+    expect((await purge(room, await purgeToken(newRoom()))).status).toBe(401);
+    expect((await purge(room, await purgeToken(room, {}, 'another-secret-that-is-long-enough-0000'))).status).toBe(401);
+    expect((await purge(room, await purgeToken(room), 'GET')).status).toBe(405);
+    // A purge token can't be used to join a room either.
+    expect((await upgrade(roomUrl(room, await purgeToken(room)))).status).toBe(401);
   });
 });

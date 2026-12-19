@@ -2,7 +2,7 @@
 
 **Watch YouTube together, in sync.** Friends sign in with Google, join a room from a link, and see the same video at the same moment, with a shared queue and chat.
 
-> **Status: phase 4 of 7 (queue, chat, presence).** Rooms work in the browser with the real YouTube player: synced playback, a shared queue, chat, and a people list showing who's watching or buffering. Sign-in is a local pretend sign-in for now (Google sign-in is phase 5), so rooms run on your own computer only. See [the plan](#roadmap).
+> **Status: phase 5 of 7 (Google sign-in and rooms).** Sign in with Google, create rooms, find them again in "My rooms", and watch in sync with a shared queue and chat. Runs on your own computer for now; going live is phase 7. See [the plan](#roadmap).
 
 Independent open-source project. Not affiliated with Google or YouTube.
 
@@ -18,20 +18,43 @@ Each room is a single Durable Object, so one place owns that room's clock and st
 
 ## Run it locally
 
-Requires Node.js 22.19 or newer (Wrangler refuses older versions; Node 24 LTS works) and **npm 11** (npm 10 fails to install this dependency tree). If `npm -v` shows 10, run `npm install -g npm@11` first.
+Requires Node.js 22.19 or newer (Wrangler refuses older versions; Node 24 LTS works) and **npm 11** (npm 10 fails to install this dependency tree). If `npm -v` shows 10, run `npm install -g npm@11` first. You also need a free [Neon](https://neon.com) Postgres database (step 2).
 
-```bash
-npm install
-cp apps/web/.env.example apps/web/.env.local          # Windows: copy apps\web\.env.example apps\web\.env.local
-cp apps/rooms/.dev.vars.example apps/rooms/.dev.vars  # Windows: copy apps\rooms\.dev.vars.example apps\rooms\.dev.vars
+1. **Install and copy the settings files**
 
-npm run dev:rooms   # terminal 1: room server on http://localhost:8787
-npm run dev:web     # terminal 2: website on http://localhost:3000
-```
+   ```bash
+   npm install
+   cp apps/web/.env.example apps/web/.env.local          # Windows: copy apps\web\.env.example apps\web\.env.local
+   cp apps/rooms/.dev.vars.example apps/rooms/.dev.vars  # Windows: copy apps\rooms\.dev.vars.example apps\rooms\.dev.vars
+   ```
 
-Open http://localhost:3000, press **Start a room**, pick a name, then paste the room link into a **new** tab (or another browser) and pick a second name. Each tab is its own person; "Duplicate tab" copies the first person instead. Tap **Join playback** in both, paste a YouTube link, and press **Play now**.
+   The two files share a development-only ticket secret. Never use it outside your own computer.
 
-The two example files hold the same development-only secret, which is how the website's room tickets pass the room server's check. Never use it outside your own computer.
+2. **Database.** In Neon, create a project, press **Connect**, and copy the connection string. Paste it into `apps/web/.env.local` as `DATABASE_URL`, changing `sslmode=require` to `sslmode=verify-full` (same protection, no warning). Then create the tables:
+
+   ```bash
+   npm run db:migrate -w @qnook-rooms/web
+   ```
+
+3. **Auth secret.** Put 32 or more random characters in `AUTH_SECRET` (for example the output of `npx auth secret`).
+
+4. **Run it**
+
+   ```bash
+   npm run dev:rooms   # terminal 1: room server on http://localhost:8787
+   npm run dev:web     # terminal 2: website on http://localhost:3000
+   ```
+
+Open http://localhost:3000 and press **Start a room**. Without Google keys you get the local pretend sign-in: pick a name, create the room, then paste its link into a **new** tab (or another browser) and pick a second name. Each tab is its own person; "Duplicate tab" copies the first person instead. Tap **Join playback** in both, paste a YouTube link, and press **Play now**.
+
+### Google sign-in (optional locally, needed for the live site)
+
+1. In the [Google Cloud console](https://console.cloud.google.com), create a project (e.g. "Qnook Rooms").
+2. Open **Google Auth Platform** and press **Get started**: app name, your support email, **Audience: External**, your contact email.
+3. Under **Clients**, press **Create client**, choose **Web application**, and add the authorised redirect URI `http://localhost:3000/api/auth/callback/google` (add your live address in phase 7).
+4. Copy the client ID and secret into `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET` in `apps/web/.env.local`, and restart `npm run dev:web`. The secret is shown only once.
+
+The app asks Google only for name, email and photo. With just these basic scopes, any Google user can sign in while the app is in "Testing", seeing a short testing notice; no Google verification is needed.
 
 Without a browser, see a room or the sync engine at work from a terminal:
 
@@ -40,15 +63,14 @@ npm run demo:rooms  # Alice (host) and Bob join a room, play, pause, queue, chat
 npm run demo:sync   # 5 simulated people kept in sync, second by second (SEED=2 for different connections)
 ```
 
-Phases 0 to 4 need no accounts. Google, Neon, Cloudflare and Vercel setup comes in phases 5 and 7.
-
 ## Checks
 
 ```bash
 npm run check       # type-check, lint, unit tests (including the Durable Object in workerd), build
-npm run build && npm run test:e2e   # browser tests: production pages, plus two windows in one room
-                                    # (starts its own servers; set CHROME_PATH to use a local Chrome)
+npm run build && npm run test:e2e   # browser tests: production pages, plus rooms with 2 to 4 people
 ```
+
+The database tests and browser tests need a **throwaway** Postgres (they wipe it): set `TEST_DATABASE_URL` for `npm run check` and `E2E_DATABASE_URL` for `npm run test:e2e`. Without `TEST_DATABASE_URL` the database tests are skipped and say so. The browser tests start their own servers; set `CHROME_PATH` to use a local Chrome. CI runs all of it against a Postgres service.
 
 After editing `apps/rooms/wrangler.jsonc`, regenerate the Worker types with `npm run types -w @qnook-rooms/rooms`.
 
@@ -96,6 +118,9 @@ The room answers with a `snapshot` on connect, then `state`, `queue`, `chat`, `m
 ## Privacy and security
 
 - Google sign-in asks only for name, email and profile photo. Other people in a room see your name and photo, never your email.
+- Google's access and refresh tokens are not stored: the app never calls Google's APIs.
+- Sessions live in the database and are deleted with the account.
+- Deleting a room erases its chat, queue and playback state on the room server too.
 - Each room keeps its own chat (the last 200 messages), queue and list of removed people, and nothing else.
 - Joining a room takes a signed ticket that lasts 60 seconds, works once, and only for that room.
 - The YouTube player runs in privacy-enhanced mode (youtube-nocookie.com).

@@ -186,6 +186,8 @@ export type ServerMessage = z.infer<typeof serverMessageSchema>;
 
 /** WebSocket close codes the room server uses beyond the standard ones. */
 export const CLOSE_REMOVED = 4003;
+/** The owner deleted the room. */
+export const CLOSE_ROOM_DELETED = 4004;
 
 function parseJson(raw: unknown): unknown {
   if (typeof raw !== 'string' || raw.length > MAX_MESSAGE_LENGTH) return undefined;

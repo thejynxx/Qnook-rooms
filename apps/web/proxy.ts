@@ -43,7 +43,8 @@ export function proxy(request: NextRequest): NextResponse {
     "media-src 'none'",
     "object-src 'none'",
     "base-uri 'self'",
-    "form-action 'self'",
+    // Google sign-in posts to this site, which redirects to Google's sign-in page.
+    "form-action 'self' https://accounts.google.com",
     "frame-ancestors 'none'",
     ...(isDev ? [] : ['upgrade-insecure-requests']),
   ].join('; ');

@@ -39,3 +39,16 @@ export const identitySchema = z.object({
   ticketExpiresAt: z.number().int(),
 });
 export type Identity = z.infer<typeof identitySchema>;
+
+/**
+ * A purge token: the website asks the room server to erase a deleted room's chat, queue and state.
+ * Signed with the same secret, 60 s, single-use; it can never pass as a ticket, nor a ticket as one.
+ */
+export const purgeClaimsSchema = z.object({
+  purpose: z.literal('purge'),
+  room: z.string().regex(SLUG_PATTERN),
+  jti: z.string().min(16).max(64),
+  iat: z.number().int(),
+  exp: z.number().int(),
+});
+export type PurgeClaims = z.infer<typeof purgeClaimsSchema>;

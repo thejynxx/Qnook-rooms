@@ -14,9 +14,10 @@ import {
   type PlayerSnapshot,
   type QueueItem,
   CLOSE_REMOVED,
+  CLOSE_ROOM_DELETED,
 } from '@qnook-rooms/protocol';
 
-export type ConnectionStatus = 'connecting' | 'connected' | 'closed' | 'removed' | 'refused';
+export type ConnectionStatus = 'connecting' | 'connected' | 'closed' | 'removed' | 'deleted' | 'refused';
 
 export interface Notice {
   id: number;
@@ -99,7 +100,8 @@ export class RoomSession {
 
   constructor(
     private readonly slug: string,
-    private readonly token: string,
+    /** The local dev token, or null when signed in with Google (the cookie does the work). */
+    private readonly token: string | null,
     private readonly roomsUrl: string,
     private readonly onChange: () => void,
   ) {
@@ -117,13 +119,14 @@ export class RoomSession {
     try {
       const res = await fetch(`/api/rooms/${this.slug}/ticket`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${this.token}` },
+        headers: this.token ? { Authorization: `Bearer ${this.token}` } : {},
         cache: 'no-store',
       });
       if (res.status === 401) return this.update({ status: 'refused', reason: 'Your sign-in expired. Sign in again.' });
       if (!res.ok) {
-        const detail = res.status === 500 ? (await res.text()).slice(0, 300) : '';
-        return this.update({ status: 'closed', reason: detail || `The site couldn’t open the room (${res.status}).` });
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        const status = res.status === 404 ? 'deleted' : 'closed';
+        return this.update({ status, reason: body.error ?? `The site couldn’t open the room (${res.status}).` });
       }
       ({ ticket } = (await res.json()) as { ticket: string });
     } catch {
@@ -206,6 +209,7 @@ export class RoomSession {
     if (ws !== this.ws || this.closedByUs) return;
     this.ws = null;
     if (code === CLOSE_REMOVED) return this.update({ status: 'removed', reason: 'The host removed you from this room.' });
+    if (code === CLOSE_ROOM_DELETED) return this.update({ status: 'deleted', reason: 'The owner deleted this room.' });
     this.update({ status: 'closed', reason: reason || 'The connection to the room closed.' });
   }
 

@@ -4,6 +4,21 @@ import { expect, test, type Page } from '@playwright/test';
 
 const TOLERANCE = 0.8;
 
+/** Signs in as `name` (local pretend sign-in), creates a room, and opens it with the test player. */
+async function openRoom(page: Page, name: string, roomName = `${name}'s test room`): Promise<string> {
+  await page.goto('/rooms/new');
+  await page.getByLabel('Your name').fill(name);
+  await page.getByRole('button', { name: 'Join' }).click();
+  await page.getByLabel('Room name').fill(roomName);
+  await page.getByTestId('create-room').click();
+  await page.waitForURL(/\/rooms\/[A-Za-z0-9_-]{10}$/);
+  const room = new URL(page.url()).pathname.split('/').pop() ?? '';
+  await page.goto(`/rooms/${room}?player=fake`);
+  await expect(page.getByTestId('room-status')).toContainText('In sync');
+  return room;
+}
+
+/** Signs in as `name` on an existing room's page and waits until connected. */
 async function signIn(page: Page, room: string, name: string): Promise<void> {
   await page.goto(`/rooms/${room}?player=fake`);
   await page.getByLabel('Your name').fill(name);
@@ -28,11 +43,10 @@ async function times(a: Page, b: Page): Promise<[number, number]> {
 }
 
 test('two windows play, pause and seek together', async ({ browser }) => {
-  const room = `e2e${Date.now().toString(36).slice(-7)}`.slice(0, 10).padEnd(10, 'x');
   const alice = await (await browser.newContext()).newPage();
   const bob = await (await browser.newContext()).newPage();
 
-  await signIn(alice, room, 'Alice'); // First in: host.
+  const room = await openRoom(alice, 'Alice'); // The owner: host.
   await signIn(bob, room, 'Bob');
   await alice.getByTestId('tab-people').click();
   await expect(alice.getByTestId('member')).toHaveCount(2);
@@ -97,10 +111,9 @@ test('the page refuses unknown room links', async ({ page }) => {
 });
 
 test('a removed person sees why, and cannot get back in', async ({ browser }) => {
-  const room = `rm${Date.now().toString(36)}`.slice(0, 10).padEnd(10, 'y');
   const host = await (await browser.newContext()).newPage();
   const guest = await (await browser.newContext()).newPage();
-  await signIn(host, room, 'Host');
+  const room = await openRoom(host, 'Host');
   await signIn(guest, room, 'Guest');
   await host.getByTestId('tab-people').click();
   await host.getByRole('button', { name: 'Remove Guest from the room' }).click();
@@ -123,13 +136,12 @@ async function addToQueue(page: Page, videoId: string): Promise<void> {
 }
 
 test('three people share a queue, chat, and see who is buffering', async ({ browser }) => {
-  const room = `q3${Date.now().toString(36)}`.slice(0, 10).padEnd(10, 'z');
   const [alice, bob, carol] = await Promise.all(
     [0, 1, 2].map(async () => (await browser.newContext()).newPage()),
   );
   if (!alice || !bob || !carol) throw new Error('pages');
   const everyone = [alice, bob, carol];
-  await signIn(alice, room, 'Alice');
+  const room = await openRoom(alice, 'Alice');
   await signIn(bob, room, 'Bob');
   await signIn(carol, room, 'Carol');
   for (const page of everyone) await page.getByTestId('join-playback').click();
@@ -201,4 +213,46 @@ test('three people share a queue, chat, and see who is buffering', async ({ brow
   await bob.evaluate(() => (window as unknown as { __qnookTest: { player: { stall(ms: number): void } } }).__qnookTest.player.stall(2_500));
   await expect(bobRow).toHaveAttribute('data-status', 'buffering');
   await expect(bobRow).toHaveAttribute('data-status', 'watching', { timeout: 10_000 });
+});
+
+// ---------- Phase 5: rooms are records: owners, "My rooms", deleting ----------
+
+test('rooms are listed in "My rooms", and deleting one erases it for everyone', async ({ browser }) => {
+  const owner = await (await browser.newContext()).newPage();
+  const guest = await (await browser.newContext()).newPage();
+  const room = await openRoom(owner, 'Owner', 'Friday film club');
+  await expect(owner.getByTestId('room-name')).toHaveText('Friday film club');
+  await signIn(guest, room, 'Guest');
+  await expect(guest.getByTestId('room-name')).toContainText('Friday film club');
+  await expect(guest.getByTestId('room-name')).toContainText('Owner’s room');
+
+  // A message in the room, so there is something to erase.
+  await guest.getByTestId('tab-chat').click();
+  await guest.getByTestId('chat-input').fill('see you friday');
+  await guest.getByTestId('chat-input').press('Enter');
+  await expect(guest.getByTestId('chat-message')).toHaveCount(1);
+
+  // Both see the room in "My rooms"; only the owner can delete it.
+  const guestRooms = await (await browser.newContext()).newPage();
+  await guestRooms.goto('/my-rooms');
+  await expect(guestRooms.getByRole('heading', { name: 'Sign in to continue' })).toBeVisible();
+
+  await owner.goto('/my-rooms');
+  const row = owner.getByTestId('my-rooms').getByTestId('room-row').filter({ hasText: 'Friday film club' });
+  await expect(row).toContainText('Yours');
+  owner.once('dialog', (d) => void d.accept());
+  await row.getByRole('button', { name: 'Delete Friday film club' }).click();
+  await expect(owner.getByTestId('my-rooms').getByText('Friday film club')).toHaveCount(0);
+
+  // The guest is disconnected, and the link no longer opens a room.
+  await expect(guest.getByTestId('room-status')).toHaveAttribute('data-status', 'deleted');
+  await guest.reload();
+  await expect(guest.getByTestId('room-missing')).toBeVisible();
+});
+
+test('a link to a room that was never created says so', async ({ page }) => {
+  await page.goto('/rooms/AAAAAAAAAA');
+  await page.getByLabel('Your name').fill('Visitor');
+  await page.getByRole('button', { name: 'Join' }).click();
+  await expect(page.getByTestId('room-missing')).toContainText('doesn’t exist');
 });

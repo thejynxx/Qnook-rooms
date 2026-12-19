@@ -5,6 +5,7 @@ import {
   CHAT_MAX_LENGTH,
   CHAT_PER_SECOND,
   CLOSE_REMOVED,
+  CLOSE_ROOM_DELETED,
   INTENT_BURST,
   INTENTS_PER_SECOND,
   PING_BURST,
@@ -75,7 +76,7 @@ class IntentError extends Error {
 const STATUS_RANK: Record<MemberStatus, number> = { watching: 3, ad: 2, buffering: 1, idle: 0 };
 
 export class Room extends DurableObject<Env> {
-  private readonly store: RoomStore;
+  private store: RoomStore;
   private state: PlaybackState;
   private readonly limits = new WeakMap<WebSocket, Limits>();
   private droppedMessages = 0;
@@ -188,6 +189,26 @@ export class Room extends DurableObject<Env> {
   override async webSocketError(ws: WebSocket, error: unknown): Promise<void> {
     console.warn('WebSocket error', { error: String(error) });
     this.broadcastMembers(ws);
+  }
+
+  /**
+   * Erases everything this room holds (playback, queue, chat, bans) after its owner deleted it, and
+   * disconnects everyone. Called by the Worker with a checked, single-use purge token.
+   */
+  async purge(tokenId: string, tokenExpiresAt: number): Promise<boolean> {
+    if (!this.store.useTicket(tokenId, tokenExpiresAt, Date.now())) return false;
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        ws.close(CLOSE_ROOM_DELETED, 'This room was deleted');
+      } catch (error) {
+        console.warn('Close failed during purge', { error: String(error) });
+      }
+    }
+    await this.ctx.storage.deleteAll();
+    // Start clean in case anyone reaches this object again.
+    this.store = new RoomStore(this.ctx.storage.sql, (fn) => this.ctx.storage.transactionSync(fn));
+    this.state = initialPlaybackState(Date.now());
+    return true;
   }
 
   // ---------- Intents ----------

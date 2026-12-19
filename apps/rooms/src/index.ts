@@ -1,7 +1,7 @@
 // Room server entry. Checks the room ticket, then hands the WebSocket to that room's Durable Object.
 import { PROTOCOL_VERSION, SLUG_PATTERN } from '@qnook-rooms/protocol';
 import { IDENTITY_HEADER } from './room';
-import { MIN_SECRET_LENGTH, verifyTicket } from './ticket';
+import { MIN_SECRET_LENGTH, verifyPurgeToken, verifyTicket } from './ticket';
 
 export { Room } from './room';
 
@@ -15,18 +15,29 @@ export default {
       return Response.json({ ok: true, protocol: PROTOCOL_VERSION });
     }
 
-    const match = /^\/rooms\/([^/]+)$/.exec(url.pathname);
+    const match = /^\/rooms\/([^/]+)(\/purge)?$/.exec(url.pathname);
     if (!match) return new Response('Not found', { status: 404 });
     const slug = match[1] ?? '';
     if (!SLUG_PATTERN.test(slug)) return new Response('Unknown room', { status: 404 });
-    if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
-      return new Response('Expected a WebSocket upgrade', { status: 426 });
-    }
 
     const secret = env.ROOM_TICKET_SECRET;
     if (typeof secret !== 'string' || secret.length < MIN_SECRET_LENGTH) {
       console.error('ROOM_TICKET_SECRET is missing or shorter than 32 characters');
       return new Response('Room server is not configured', { status: 500 });
+    }
+
+    if (match[2]) {
+      // The website erasing a deleted room: POST /rooms/<slug>/purge with a purge token.
+      if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+      const header = request.headers.get('Authorization') ?? '';
+      const purge = await verifyPurgeToken(header.replace(/^Bearer /, ''), secret, slug);
+      if (!purge.ok) return new Response(purge.reason, { status: 401 });
+      const done = await env.ROOM.getByName(slug).purge(purge.jti, purge.exp);
+      return done ? new Response(null, { status: 204 }) : new Response('Token already used', { status: 401 });
+    }
+
+    if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+      return new Response('Expected a WebSocket upgrade', { status: 426 });
     }
     const ticket = await verifyTicket(url.searchParams.get('ticket') ?? '', secret, slug);
     if (!ticket.ok) return new Response(ticket.reason, { status: 401 });

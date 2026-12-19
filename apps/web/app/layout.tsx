@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { connection } from 'next/server';
 import type { ReactNode } from 'react';
+import { SiteHeader } from '@/components/site-header';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -13,7 +14,10 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   await connection();
   return (
     <html lang="en">
-      <body className="min-h-dvh bg-page font-sans text-ink antialiased">{children}</body>
+      <body className="min-h-dvh bg-page font-sans text-ink antialiased">
+        <SiteHeader />
+        {children}
+      </body>
     </html>
   );
 }

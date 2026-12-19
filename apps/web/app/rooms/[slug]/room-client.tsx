@@ -1,152 +1,68 @@
 'use client';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { canControl } from '@qnook-rooms/protocol';
 import { FakePlayer } from '@/lib/fake-player';
+import { ErrorPanel, Panel, SignInPanel } from '@/components/sign-in';
+import { authHeaders, readDevToken, useMe } from '@/lib/identity';
 import { RoomSession, type RoomView } from '@/lib/room-session';
 import { YouTubeAdapter, youtubeErrorText } from '@/lib/youtube';
 import { SidePanel } from './panels';
 
-const TOKEN_KEY = 'qnook-rooms:dev-token';
-
 interface RoomClientProps {
   slug: string;
-  devSignIn: boolean;
   fakePlayer: boolean;
   roomsUrl: string;
 }
 
-function readToken(): string | null {
-  try {
-    return window.sessionStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null; // Storage blocked (private mode settings): the person signs in each visit.
-  }
+interface RoomInfo {
+  name: string;
+  ownerName: string;
+  isOwner: boolean;
+  visibility: 'link' | 'public';
 }
 
-function writeToken(token: string | null): void {
-  try {
-    if (token) window.sessionStorage.setItem(TOKEN_KEY, token);
-    else window.sessionStorage.removeItem(TOKEN_KEY);
-  } catch {
-    // Storage blocked: the token lives in memory for this page only.
-  }
-}
-
-export function RoomClient({ slug, devSignIn, fakePlayer, roomsUrl }: RoomClientProps) {
-  const [token, setToken] = useState<string | null>(null);
-  const [checked, setChecked] = useState(false);
+export function RoomClient({ slug, fakePlayer, roomsUrl }: RoomClientProps) {
+  const { me, refresh } = useMe();
+  const [room, setRoom] = useState<RoomInfo | { missing: string } | null>(null);
+  const userId = me.status === 'ready' ? (me.user?.id ?? null) : null;
 
   useEffect(() => {
-    setToken(readToken());
-    setChecked(true);
-  }, []);
+    if (!userId) return;
+    let cancelled = false;
+    void (async () => {
+      const res = await fetch(`/api/rooms/${slug}`, { headers: authHeaders(), cache: 'no-store' });
+      const body = (await res.json().catch(() => ({}))) as Partial<RoomInfo> & { error?: string };
+      if (cancelled) return;
+      if (!res.ok || !body.name) setRoom({ missing: body.error ?? `The site answered ${res.status}` });
+      else setRoom(body as RoomInfo);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [slug, userId]);
 
-  if (!devSignIn) {
+  if (me.status === 'loading') return null;
+  if (me.status === 'error') return <ErrorPanel message={me.message} />;
+  if (!me.user) {
+    return (
+      <SignInPanel google={me.google} dev={me.dev} redirectTo={`/rooms/${slug}`} title="Sign in to join the room" onSignedIn={refresh} />
+    );
+  }
+  if (!room) return null;
+  if ('missing' in room) {
     return (
       <Panel className="mx-auto mt-16 max-w-md p-8">
-        <h1 className="text-2xl font-bold">Sign-in is coming</h1>
-        <p className="mt-2 text-ink-2">Google sign-in arrives in the next phases. Until then, rooms run locally only.</p>
+        <h1 className="text-2xl font-bold">Room not found</h1>
+        <p className="mt-2 text-ink-2" data-testid="room-missing">
+          {room.missing}
+        </p>
+        <a href="/rooms/new" className="mt-6 inline-block rounded-full bg-accent px-5 py-2 font-bold text-on-accent">
+          Start a room
+        </a>
       </Panel>
     );
   }
-  if (!checked) return null;
-  if (!token) {
-    return (
-      <DevSignIn
-        onSignedIn={(t) => {
-          writeToken(t);
-          setToken(t);
-        }}
-      />
-    );
-  }
-  return (
-    <Room
-      slug={slug}
-      token={token}
-      roomsUrl={roomsUrl}
-      fakePlayer={fakePlayer}
-      onSignOut={() => {
-        writeToken(null);
-        setToken(null);
-      }}
-    />
-  );
-}
-
-function Panel({ children, className = '' }: { children: React.ReactNode; className?: string }) {
-  return <section className={`rounded-panel bg-panel ${className}`}>{children}</section>;
-}
-
-function DevSignIn({ onSignedIn }: { onSignedIn: (token: string) => void }) {
-  const [name, setName] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await fetch('/api/dev/sign-in', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name }),
-      });
-      const text = await res.text();
-      let body: { token?: string; error?: string } = {};
-      try {
-        body = JSON.parse(text) as typeof body;
-      } catch {
-        // Not JSON (a crash page or an empty reply): fall back to the status below.
-      }
-      if (!res.ok || !body.token) {
-        throw new Error(body.error ?? `Sign-in failed (${res.status}). Check the terminal running npm run dev:web.`);
-      }
-      onSignedIn(body.token);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Sign-in failed');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Panel className="mx-auto mt-16 max-w-md p-8">
-      <p className="text-xs font-semibold tracking-wide text-accent uppercase">Local testing only</p>
-      <h1 className="mt-2 text-2xl font-bold">Pick a name</h1>
-      <p className="mt-2 text-ink-2">
-        Each browser tab is its own person, so open this link in a second tab to be someone else.
-      </p>
-      <form onSubmit={submit} className="mt-6 flex gap-2">
-        <label htmlFor="dev-name" className="sr-only">
-          Your name
-        </label>
-        <input
-          id="dev-name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          maxLength={40}
-          required
-          autoFocus
-          placeholder="Your name"
-          className="min-w-0 flex-1 rounded-full bg-raised px-4 py-2 outline-none placeholder:text-ink-2 focus-visible:ring-2 focus-visible:ring-ink"
-        />
-        <button
-          type="submit"
-          disabled={busy}
-          className="rounded-full bg-accent px-5 py-2 font-bold text-on-accent disabled:opacity-60"
-        >
-          Join
-        </button>
-      </form>
-      {error && (
-        <p role="alert" className="mt-3 text-sm text-ink-2">
-          {error}
-        </p>
-      )}
-    </Panel>
-  );
+  return <Room slug={slug} info={room} token={readDevToken()} roomsUrl={roomsUrl} fakePlayer={fakePlayer} />;
 }
 
 function formatTime(seconds: number | null): string {
@@ -158,8 +74,8 @@ function formatTime(seconds: number | null): string {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 }
 
-function Room(props: { slug: string; token: string; roomsUrl: string; fakePlayer: boolean; onSignOut: () => void }) {
-  const { slug, token, roomsUrl, fakePlayer, onSignOut } = props;
+function Room(props: { slug: string; info: RoomInfo; token: string | null; roomsUrl: string; fakePlayer: boolean }) {
+  const { slug, info, token, roomsUrl, fakePlayer } = props;
   const [session, setSession] = useState<RoomSession | null>(null);
   const [view, setView] = useState<RoomView | null>(null);
   const [, setFrame] = useState(0);
@@ -238,7 +154,10 @@ function Room(props: { slug: string; token: string; roomsUrl: string; fakePlayer
       <div className="flex min-w-0 flex-col gap-2">
         <Panel className="flex flex-wrap items-center gap-3 px-5 py-4">
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold tracking-wide text-ink-2 uppercase">Room {slug}</p>
+            <p className="truncate text-xs font-semibold tracking-wide text-ink-2 uppercase" data-testid="room-name">
+              {info.name}
+              {!info.isOwner && <span className="font-normal normal-case"> · {info.ownerName}’s room</span>}
+            </p>
             <h1 className="truncate text-xl font-bold" data-testid="now-playing">
               {state?.videoId ? (state.title ?? state.videoId) : 'Nothing playing yet'}
             </h1>
@@ -327,9 +246,6 @@ function Room(props: { slug: string; token: string; roomsUrl: string; fakePlayer
             </p>
           ))}
         </div>
-        <button type="button" onClick={onSignOut} className="self-start px-2 text-sm text-ink-2 underline">
-          Change name
-        </button>
       </aside>
     </main>
   );
