@@ -8,6 +8,9 @@
     "bindings": [{ "name": "ROOM", "class_name": "Room" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  // Shared with the website, which signs room tickets with it. Locally it comes from .dev.vars;
+  // in production set it with `wrangler secret put ROOM_TICKET_SECRET`.
+  "secrets": { "required": ["ROOM_TICKET_SECRET"] },
   "observability": { "enabled": true },
   "send_metrics": false
 }

@@ -16,6 +16,7 @@
   "scripts": {
     "dev:web": "npm run dev -w @qnook-rooms/web",
     "dev:rooms": "npm run dev -w @qnook-rooms/rooms",
+    "demo:rooms": "node apps/rooms/scripts/demo.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "eslint .",
     "test": "npm run test --workspaces --if-present",

@@ -1,3 +1,8 @@
-// Shared by the website and the room server: message shapes and sync maths.
+// Shared by the website and the room server: message shapes, limits and sync maths.
 export * from './messages';
 export * from './clock';
+export * from './limits';
+export * from './playback';
+export * from './text';
+export * from './ticket';
+export * from './youtube';

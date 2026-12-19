@@ -22,6 +22,8 @@ jobs:
       # npm 10 hits an install bug with this dependency tree; npm 11 is required (see package.json engines).
       - run: npm install -g npm@11
       - run: npm ci
+      # Fails the build on known high or critical vulnerabilities in dependencies.
+      - run: npm audit --audit-level=high
       - run: npm run check
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e

@@ -1,3 +1,4 @@
 # Copy to .dev.vars for `wrangler dev`. Never commit .dev.vars.
-# Shared with the website; used from phase 5 to check room tickets.
-ROOM_TICKET_SECRET=change-me-to-a-long-random-string
+# Shared with the website, which signs room tickets with it. At least 32 characters.
+# This value is for local development only: generate a new random one for production.
+ROOM_TICKET_SECRET=local-dev-only-secret-change-me-0123456789

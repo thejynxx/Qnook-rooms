@@ -24,3 +24,51 @@ describe('messages', () => {
     expect(parseServerMessage(JSON.stringify(pong))).toEqual(pong);
   });
 });
+
+describe('intents', () => {
+  const base = { v: PROTOCOL_VERSION, version: 3 };
+  const valid = [
+    { type: 'play' },
+    { type: 'pause' },
+    { type: 'seek', position: 12.5 },
+    { type: 'next' },
+    { type: 'playNow', videoId: 'dQw4w9WgXcQ' },
+    { type: 'queueAdd', url: 'https://youtu.be/dQw4w9WgXcQ' },
+    { type: 'queueMove', itemId: 'a', toIndex: 0 },
+    { type: 'queueRemove', itemId: 'a' },
+    { type: 'chat', text: 'hi' },
+    { type: 'setControlMode', mode: 'everyone' },
+    { type: 'transferHost', userId: 'u2' },
+    { type: 'removeMember', userId: 'u2' },
+    { type: 'reportStatus', status: 'ended', duration: 212 },
+  ];
+
+  it('accepts every intent with a version', () => {
+    for (const intent of valid) {
+      expect(parseClientMessage(JSON.stringify({ ...base, ...intent })), intent.type).not.toBeNull();
+    }
+  });
+
+  it('requires a version on every intent', () => {
+    for (const intent of valid) {
+      expect(parseClientMessage(JSON.stringify({ v: PROTOCOL_VERSION, ...intent })), intent.type).toBeNull();
+    }
+  });
+
+  it('rejects out-of-range values', () => {
+    const bad = [
+      { type: 'seek', position: -1 },
+      { type: 'seek', position: 90_000 },
+      { type: 'playNow', videoId: 'short' },
+      { type: 'queueMove', itemId: 'a', toIndex: -1 },
+      { type: 'queueMove', itemId: 'a', toIndex: 1.5 },
+      { type: 'chat', text: 'x'.repeat(2001) },
+      { type: 'setControlMode', mode: 'anyone' },
+      { type: 'reportStatus', status: 'sleeping' },
+      { type: 'reportStatus', status: 'ended', duration: 0 },
+    ];
+    for (const intent of bad) {
+      expect(parseClientMessage(JSON.stringify({ ...base, ...intent })), JSON.stringify(intent)).toBeNull();
+    }
+  });
+});

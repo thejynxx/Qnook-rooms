@@ -2,7 +2,7 @@
 
 **Watch YouTube together, in sync.** Friends sign in with Google, join a room from a link, and see the same video at the same moment, with a shared queue and chat.
 
-> **Status: phase 0 of 7 (project setup).** The room server answers clock-sync pings and the home page is up. Rooms, sync, queue and chat arrive in the next phases. See [the plan](#roadmap).
+> **Status: phase 1 of 7 (room server).** The room server runs rooms end to end: shared playback state, a queue, chat, host controls and rate limits, tested in Cloudflare's own runtime. The room page with the YouTube player comes in phase 3. See [the plan](#roadmap).
 
 Independent open-source project. Not affiliated with Google or YouTube.
 
@@ -29,6 +29,12 @@ npm run dev:rooms   # room server on http://localhost:8787
 npm run dev:web     # website on http://localhost:3000
 ```
 
+With the room server running, see a room in action from a second terminal:
+
+```bash
+npm run demo:rooms  # Alice (host) and Bob join a room, play, pause, queue, chat and more
+```
+
 Phases 0 to 4 need no accounts. Google, Neon, Cloudflare and Vercel setup comes in phase 5 and 7.
 
 ## Checks
@@ -43,13 +49,38 @@ After editing `apps/rooms/wrangler.jsonc`, regenerate the Worker types with `npm
 ## Roadmap
 
 - [x] **0. Setup:** monorepo, room server skeleton with clock-sync ping, home page, tests and CI
-- [ ] **1. Room server:** state, intents, permissions, versioning, snapshots, rate limits
+- [x] **1. Room server:** state, intents, permissions, versioning, snapshots, rate limits
 - [ ] **2. Sync engine:** expected position, drift correction, latency simulation
 - [ ] **3. Room page:** embedded YouTube player, Join playback, synced controls
 - [ ] **4. Queue, chat and presence**
 - [ ] **5. Google sign-in, rooms and room tickets**
 - [ ] **6. Reconnects and host controls**
 - [ ] **7. Polish and deploy**
+
+## Room protocol
+
+Browsers talk to a room over one WebSocket at `/rooms/<slug>?ticket=<jwt>`. The ticket is a 60-second HS256 token from the website (`ROOM_TICKET_SECRET`), checked before the connection opens. Every message is JSON with `v: "qr/1"` and a `type`; the schemas live in [`packages/protocol/src/messages.ts`](packages/protocol/src/messages.ts).
+
+| Browser sends | Who may | Notes |
+| --- | --- | --- |
+| `play`, `pause`, `seek`, `next`, `playNow` | Host, or everyone if the host allows | Refused as `stale` if the room changed since the browser last looked |
+| `queueAdd` | Anyone | A YouTube link; private, removed and unembeddable videos are refused |
+| `queueMove` | Host, or everyone if allowed | |
+| `queueRemove` | Host, or the person who added it | |
+| `chat` | Anyone | Plain text, up to 500 characters, 1 a second (bursts of 3) |
+| `setControlMode`, `transferHost`, `removeMember` | Host | Removed people can't rejoin that room |
+| `reportStatus` | Anyone | `watching`, `buffering`, `ad`; `ended` moves on only if the room's clock agrees |
+| `ping` | Anyone | Clock sync |
+
+The room answers with a `snapshot` on connect, then `state`, `queue`, `chat`, `members` and `error` messages. Each connection may send 10 intents a second.
+
+## Privacy and security
+
+- Google sign-in asks only for name, email and profile photo. Other people in a room see your name and photo, never your email.
+- Each room keeps its own chat (the last 200 messages), queue and list of removed people, and nothing else.
+- Joining a room takes a signed ticket that lasts 60 seconds, works once, and only for that room.
+- Chat is shown as plain text, every message is checked, and every connection is rate-limited.
+- Found a security problem? Please open a private security advisory on GitHub rather than a public issue.
 
 ## Rules the code follows
 

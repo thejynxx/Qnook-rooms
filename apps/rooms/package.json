@@ -12,12 +12,13 @@
     "types": "wrangler types"
   },
   "dependencies": {
-    "@qnook-rooms/protocol": "0.0.1"
+    "@qnook-rooms/protocol": "0.0.1",
+    "jose": "6.3.1"
   },
   "devDependencies": {
-    "wrangler": "4.176.0",
     "@cloudflare/vitest-plugin": "1.13.0",
+    "typescript": "5.9.3",
     "vitest": "4.1.12",
-    "typescript": "5.9.3"
+    "wrangler": "4.176.0"
   }
 }
