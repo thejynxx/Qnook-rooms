@@ -1,13 +1,15 @@
 // Local development only: pick a name, get a token for this tab. Answers 404 in production builds.
 import { z } from 'zod';
 import { devNameSchema, issueDevToken } from '@/lib/dev-identity';
-import { DEV_SIGN_IN, NO_STORE, isSameOrigin } from '@/lib/server-env';
+import { DEV_SIGN_IN, NO_STORE, isSameOrigin, secretProblem } from '@/lib/server-env';
 
 const bodySchema = z.object({ name: devNameSchema });
 
 export async function POST(request: Request): Promise<Response> {
   if (!DEV_SIGN_IN) return new Response('Not found', { status: 404 });
-  if (!isSameOrigin(request)) return new Response('Forbidden', { status: 403 });
+  if (!isSameOrigin(request)) return Response.json({ error: 'Forbidden' }, { status: 403, headers: NO_STORE });
+  const problem = secretProblem();
+  if (problem) return Response.json({ error: problem }, { status: 500, headers: NO_STORE });
   let body: unknown;
   try {
     body = await request.json();

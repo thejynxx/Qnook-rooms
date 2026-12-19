@@ -3,13 +3,20 @@ import 'server-only';
 /** Shortest ticket secret accepted; the room server refuses shorter ones too. */
 const MIN_SECRET_LENGTH = 32;
 
+const SECRET_HELP =
+  'The website has no ROOM_TICKET_SECRET. Copy apps/web/.env.example to apps/web/.env.local, then restart npm run dev:web.';
+
+/** Explains what is wrong with the ticket secret, or null when it is usable. */
+export function secretProblem(): string | null {
+  const secret = process.env.ROOM_TICKET_SECRET;
+  return !secret || secret.length < MIN_SECRET_LENGTH ? SECRET_HELP : null;
+}
+
 /** The secret shared with the room server. Throws if it is missing, so a misconfigured site fails loudly. */
 export function ticketSecret(): Uint8Array {
-  const secret = process.env.ROOM_TICKET_SECRET;
-  if (!secret || secret.length < MIN_SECRET_LENGTH) {
-    throw new Error('ROOM_TICKET_SECRET is missing or shorter than 32 characters (see apps/web/.env.example)');
-  }
-  return new TextEncoder().encode(secret);
+  const problem = secretProblem();
+  if (problem) throw new Error(problem);
+  return new TextEncoder().encode(process.env.ROOM_TICKET_SECRET ?? '');
 }
 
 /**

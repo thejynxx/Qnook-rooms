@@ -75,4 +75,11 @@ export class FakePlayer implements PlayerPort {
   userPause(): void {
     this.pause();
   }
+
+  /** For tests: the connection stalls for `ms`, as a slow network would. */
+  stall(ms: number): void {
+    this.advance();
+    const resume = this.phase === 'playing' ? 'playing' : this.phase;
+    this.after(ms, resume);
+  }
 }

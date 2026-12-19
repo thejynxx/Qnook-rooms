@@ -2,7 +2,7 @@
 
 **Watch YouTube together, in sync.** Friends sign in with Google, join a room from a link, and see the same video at the same moment, with a shared queue and chat.
 
-> **Status: phase 3 of 7 (room page).** Rooms work in the browser with the real YouTube player: play, pause and seek stay in sync across windows. Sign-in is a local pretend sign-in for now (Google sign-in is phase 5), so rooms run on your own computer only. See [the plan](#roadmap).
+> **Status: phase 4 of 7 (queue, chat, presence).** Rooms work in the browser with the real YouTube player: synced playback, a shared queue, chat, and a people list showing who's watching or buffering. Sign-in is a local pretend sign-in for now (Google sign-in is phase 5), so rooms run on your own computer only. See [the plan](#roadmap).
 
 Independent open-source project. Not affiliated with Google or YouTube.
 

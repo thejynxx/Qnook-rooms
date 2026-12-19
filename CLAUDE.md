@@ -4,7 +4,7 @@ Website where friends watch YouTube in sync, with a shared queue and chat. The f
 
 ## Current phase
 
-**Phase 3 (room page) is done.** Next: phase 4, queue, chat and presence (queue panel with reorder/remove, chat, member badges, a 3-client Playwright test with the fake player). Stop at the end of each phase and give the user steps to try it.
+**Phase 4 (queue, chat, presence) is done.** Next: phase 5, Google sign-in (Auth.js + Drizzle + Neon), rooms in Postgres, "My rooms", owner role in tickets. Needs the user's Google Cloud and Neon accounts: ask before creating anything. Stop at the end of each phase and give the user steps to try it.
 
 ## Commands
 
@@ -29,7 +29,10 @@ Website where friends watch YouTube in sync, with a shared queue and chat. The f
   - `lib/server-env.ts`: `DEV_SIGN_IN` (true only under `next dev`; constant-folded away in builds), `ticketSecret()`, `isSameOrigin()`.
   - `lib/dev-identity.ts` + `app/api/dev/sign-in`: local pretend sign-in. Tokens live in sessionStorage per tab and are signed with a key derived from the ticket secret, so they are never valid tickets.
   - `app/api/rooms/[slug]/ticket`: signs single-use 60 s tickets (role `member` until phase 5 adds owners).
+  - `app/rooms/[slug]/panels.tsx`: the side column tabs (Queue, Chat, People). Chat renders plain text only (`whitespace-pre-wrap`, no linkify). "Play now" on a queue item = `queueMove` to 0, then `next`.
   - `app/rooms/[slug]/room-client.tsx`: the room page. `lib/room-session.ts` (WebSocket + SyncController, no React), `lib/youtube.ts` (IFrame API → PlayerPort, youtube-nocookie), `lib/fake-player.ts` (test player, `?player=fake`, dev only).
+- `RoomSession.close()` is final: `connect()` checks it after awaiting the ticket, so React's dev double-mount can't leave a stray second connection.
+- Test hook: with `?player=fake` (dev only) the page sets `window.__qnookTest = { player, controller }` so browser tests can seek, stall or pause like a person would.
 - `e2e`: Playwright. `home.spec.ts` runs against the production build (:3000); `room.spec.ts` against `next dev` (:3001) and `wrangler dev` (:8787), all started by `playwright.config.ts` with a test-only secret.
 
 ## Protocol decisions

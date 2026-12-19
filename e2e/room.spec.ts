@@ -34,8 +34,10 @@ test('two windows play, pause and seek together', async ({ browser }) => {
 
   await signIn(alice, room, 'Alice'); // First in: host.
   await signIn(bob, room, 'Bob');
+  await alice.getByTestId('tab-people').click();
   await expect(alice.getByTestId('member')).toHaveCount(2);
   await expect(alice.getByTestId('member').first()).toContainText('HOST');
+  await alice.getByTestId('tab-queue').click();
 
   await alice.getByTestId('join-playback').click();
   await bob.getByTestId('join-playback').click();
@@ -79,6 +81,7 @@ test('two windows play, pause and seek together', async ({ browser }) => {
 
   // The host hands control to everyone; now Bob can pause for both.
   // The box ticks once the room confirms the change.
+  await alice.getByTestId('tab-people').click();
   await alice.getByTestId('everyone-controls').click();
   await expect(alice.getByTestId('everyone-controls')).toBeChecked();
   await expect(bob.getByTestId('play-toggle')).toBeEnabled();
@@ -99,8 +102,103 @@ test('a removed person sees why, and cannot get back in', async ({ browser }) =>
   const guest = await (await browser.newContext()).newPage();
   await signIn(host, room, 'Host');
   await signIn(guest, room, 'Guest');
+  await host.getByTestId('tab-people').click();
   await host.getByRole('button', { name: 'Remove Guest from the room' }).click();
   await expect(guest.getByTestId('room-status')).toHaveAttribute('data-status', 'removed');
   await expect(guest.getByTestId('room-status')).toContainText('The host removed you');
   await expect(host.getByTestId('member')).toHaveCount(1);
+});
+
+// ---------- Phase 4: three people, the queue, chat and presence ----------
+
+const V = { one: 'dQw4w9WgXcQ', two: 'jNQXAC9IVRw', three: '9bZkp7q19f0', four: 'kJQP7kiw5Fk' };
+
+async function queueOrder(page: Page): Promise<string[]> {
+  return page.getByTestId('queue-item').evaluateAll((items) => items.map((i) => i.getAttribute('data-video') ?? ''));
+}
+
+async function addToQueue(page: Page, videoId: string): Promise<void> {
+  await page.getByTestId('video-url').fill(`https://youtu.be/${videoId}`);
+  await page.getByTestId('add-to-queue').click();
+}
+
+test('three people share a queue, chat, and see who is buffering', async ({ browser }) => {
+  const room = `q3${Date.now().toString(36)}`.slice(0, 10).padEnd(10, 'z');
+  const [alice, bob, carol] = await Promise.all(
+    [0, 1, 2].map(async () => (await browser.newContext()).newPage()),
+  );
+  if (!alice || !bob || !carol) throw new Error('pages');
+  const everyone = [alice, bob, carol];
+  await signIn(alice, room, 'Alice');
+  await signIn(bob, room, 'Bob');
+  await signIn(carol, room, 'Carol');
+  for (const page of everyone) await page.getByTestId('join-playback').click();
+
+  // The host's first video loads (paused); the next two queue up.
+  await addToQueue(alice, V.one);
+  await expect(carol.getByTestId('fake-player')).toHaveAttribute('data-video', V.one);
+  await addToQueue(alice, V.two);
+  await expect(alice.getByTestId('queue-item')).toHaveCount(1);
+  await addToQueue(alice, V.three);
+  await expect(alice.getByTestId('queue-item')).toHaveCount(2);
+
+  // A member adds one too, and may remove only that one.
+  await addToQueue(bob, V.four);
+  await expect.poll(() => queueOrder(carol)).toEqual([V.two, V.three, V.four]);
+  await expect(bob.getByTestId('queue-remove')).toHaveCount(1);
+  await expect(bob.getByTestId('queue-up')).toHaveCount(0);
+
+  // The host moves Bob's video up one place; everyone sees the new order.
+  await alice.getByTestId('queue-up').nth(2).click();
+  await expect.poll(() => queueOrder(carol)).toEqual([V.two, V.four, V.three]);
+  await expect.poll(() => queueOrder(bob)).toEqual([V.two, V.four, V.three]);
+
+  // Play, then Next: all three move to the next video together.
+  await alice.getByTestId('play-toggle').click();
+  for (const page of everyone) await expect(page.getByTestId('fake-player')).toHaveAttribute('data-phase', 'playing');
+  await alice.getByTestId('next').click();
+  for (const page of everyone) await expect(page.getByTestId('fake-player')).toHaveAttribute('data-video', V.two);
+  await expect.poll(() => queueOrder(bob)).toEqual([V.four, V.three]);
+
+  // "Play now" on a queued video jumps straight to it.
+  await alice.getByTestId('queue-play').nth(1).click(); // The second queued video.
+  for (const page of everyone) await expect(page.getByTestId('fake-player')).toHaveAttribute('data-video', V.three);
+  await expect.poll(() => queueOrder(carol)).toEqual([V.four]);
+  await alice.waitForTimeout(2_000);
+  const times = await Promise.all(everyone.map(async (p) => Number(await p.getByTestId('fake-player').getAttribute('data-time'))));
+  expect(Math.max(...times) - Math.min(...times)).toBeLessThanOrEqual(0.8);
+
+  // Near the end of the video, the room moves on by itself once the players report the end.
+  await alice.evaluate(() => (window as unknown as { __qnookTest: { controller: { seek(s: number): void } } }).__qnookTest.controller.seek(596));
+  for (const page of everyone) {
+    await expect(page.getByTestId('fake-player')).toHaveAttribute('data-video', V.four, { timeout: 15_000 });
+  }
+  await expect(carol.getByTestId('queue-item')).toHaveCount(0);
+
+  // Chat: plain text, unread count on the tab, everyone sees it.
+  await carol.getByTestId('tab-chat').click();
+  await carol.getByTestId('chat-input').fill('hi from Carol <b>not bold</b>');
+  await carol.getByTestId('chat-input').press('Enter');
+  await expect(alice.getByTestId('tab-chat-badge')).toHaveText(/^1/);
+  await alice.getByTestId('tab-chat').click();
+  const message = alice.getByTestId('chat-message').last();
+  await expect(message).toContainText('hi from Carol <b>not bold</b>');
+  await expect(message.locator('b')).toHaveCount(0);
+  await expect(alice.getByTestId('tab-chat-badge')).toHaveCount(0);
+
+  // Someone joining later sees the history, without it counting as unread.
+  const dave = await (await browser.newContext()).newPage();
+  await signIn(dave, room, 'Dave');
+  await expect(dave.getByTestId('chat-message')).toHaveCount(1);
+  await expect(dave.getByTestId('tab-chat-badge')).toHaveCount(0);
+
+  // Presence: Bob's connection stalls; the others see him buffering, then watching again.
+  await carol.getByTestId('tab-people').click();
+  const bobRow = carol.getByTestId('member').filter({ hasText: 'Bob' });
+  await expect(bobRow).toHaveAttribute('data-status', 'watching');
+  // One tab each: no stray second connection from the page mounting twice in development.
+  await expect(carol.getByTestId('member-status').filter({ hasText: 'tabs' })).toHaveCount(0);
+  await bob.evaluate(() => (window as unknown as { __qnookTest: { player: { stall(ms: number): void } } }).__qnookTest.player.stall(2_500));
+  await expect(bobRow).toHaveAttribute('data-status', 'buffering');
+  await expect(bobRow).toHaveAttribute('data-status', 'watching', { timeout: 10_000 });
 });

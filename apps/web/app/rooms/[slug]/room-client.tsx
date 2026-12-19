@@ -1,9 +1,10 @@
 'use client';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { canControl, parseVideoId, type Member } from '@qnook-rooms/protocol';
+import { canControl } from '@qnook-rooms/protocol';
 import { FakePlayer } from '@/lib/fake-player';
 import { RoomSession, type RoomView } from '@/lib/room-session';
 import { YouTubeAdapter, youtubeErrorText } from '@/lib/youtube';
+import { SidePanel } from './panels';
 
 const TOKEN_KEY = 'qnook-rooms:dev-token';
 
@@ -92,8 +93,16 @@ function DevSignIn({ onSignedIn }: { onSignedIn: (token: string) => void }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name }),
       });
-      const body = (await res.json()) as { token?: string; error?: string };
-      if (!res.ok || !body.token) throw new Error(body.error ?? `Sign-in failed (${res.status})`);
+      const text = await res.text();
+      let body: { token?: string; error?: string } = {};
+      try {
+        body = JSON.parse(text) as typeof body;
+      } catch {
+        // Not JSON (a crash page or an empty reply): fall back to the status below.
+      }
+      if (!res.ok || !body.token) {
+        throw new Error(body.error ?? `Sign-in failed (${res.status}). Check the terminal running npm run dev:web.`);
+      }
       onSignedIn(body.token);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Sign-in failed');
@@ -172,7 +181,10 @@ function Room(props: { slug: string; token: string; roomsUrl: string; fakePlayer
   useEffect(() => {
     if (!session) return;
     if (fakePlayer) {
-      session.player.target = new FakePlayer((phase) => session.onPlayerPhase(phase));
+      const fake = new FakePlayer((phase) => session.onPlayerPhase(phase));
+      session.player.target = fake;
+      // Test-only handle (dev builds with ?player=fake): lets browser tests act like a person using the player.
+      (window as unknown as { __qnookTest?: unknown }).__qnookTest = { player: fake, controller: session.controller };
       setPlayerReady(true);
       return;
     }
@@ -222,7 +234,7 @@ function Room(props: { slug: string; token: string; roomsUrl: string; fakePlayer
   const playing = state?.status === 'playing';
 
   return (
-    <main className="mx-auto grid max-w-7xl gap-2 p-2 lg:grid-cols-[minmax(0,1fr)_340px]">
+    <main className="mx-auto grid max-w-7xl gap-2 p-2 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
       <div className="flex min-w-0 flex-col gap-2">
         <Panel className="flex flex-wrap items-center gap-3 px-5 py-4">
           <div className="min-w-0 flex-1">
@@ -285,24 +297,32 @@ function Room(props: { slug: string; token: string; roomsUrl: string; fakePlayer
         </Panel>
       </div>
 
-      <aside className="flex flex-col gap-2">
-        <AddVideo
-          canPlayNow={mayControl}
-          onAdd={(url) => session.send({ type: 'queueAdd', url })}
-          onPlayNow={(videoId) => session.send({ type: 'playNow', videoId })}
-        />
-        <People
+      <aside className="flex min-w-0 flex-col gap-2">
+        <SidePanel
+          state={state}
+          queue={view.queue}
+          chat={view.chat}
+          chatReadUpTo={view.chatReadUpTo}
           members={view.members}
           selfId={me}
+          mayControl={mayControl}
           isHost={isHost}
-          everyone={state?.controlMode === 'everyone'}
+          onAdd={(url) => session.send({ type: 'queueAdd', url })}
+          onPlayNow={(videoId) => session.send({ type: 'playNow', videoId })}
+          onMove={(itemId, toIndex) => session.send({ type: 'queueMove', itemId, toIndex: Math.max(0, toIndex) })}
+          onRemove={(itemId) => session.send({ type: 'queueRemove', itemId })}
+          onPlayItem={(itemId) => {
+            session.send({ type: 'queueMove', itemId, toIndex: 0 });
+            session.controller.next();
+          }}
+          onChat={(text) => session.send({ type: 'chat', text })}
           onToggleEveryone={(on) => session.send({ type: 'setControlMode', mode: on ? 'everyone' : 'host' })}
           onMakeHost={(userId) => session.send({ type: 'transferHost', userId })}
-          onRemove={(userId) => session.send({ type: 'removeMember', userId })}
+          onRemoveMember={(userId) => session.send({ type: 'removeMember', userId })}
         />
         <div aria-live="polite" role="status" className="flex flex-col gap-2">
           {view.notices.map((n) => (
-            <p key={n.id} className="rounded-panel bg-raised px-4 py-3 text-sm">
+            <p key={n.id} className="rounded-panel bg-raised px-4 py-3 text-sm" data-testid="notice">
               {n.text}
             </p>
           ))}
@@ -389,6 +409,7 @@ function Controls(props: {
           type="button"
           onClick={onNext}
           disabled={disabled}
+          data-testid="next"
           className="ml-auto rounded-full bg-raised px-4 py-2 text-sm font-semibold hover:bg-hover disabled:opacity-40"
         >
           Next
@@ -429,138 +450,6 @@ function PauseIcon() {
       <rect x="6" y="5" width="4" height="14" rx="1" />
       <rect x="14" y="5" width="4" height="14" rx="1" />
     </svg>
-  );
-}
-
-function AddVideo(props: { canPlayNow: boolean; onAdd: (url: string) => void; onPlayNow: (videoId: string) => void }) {
-  const [url, setUrl] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const videoId = parseVideoId(url);
-
-  function act(kind: 'add' | 'now') {
-    if (!videoId) {
-      setError('Paste a YouTube video link');
-      return;
-    }
-    if (kind === 'now') props.onPlayNow(videoId);
-    else props.onAdd(url);
-    setUrl('');
-    setError(null);
-  }
-
-  return (
-    <Panel className="p-5">
-      <h2 className="font-bold">Add a video</h2>
-      <form
-        className="mt-3 flex flex-col gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          act('add');
-        }}
-      >
-        <label htmlFor="video-url" className="sr-only">
-          YouTube link
-        </label>
-        <input
-          id="video-url"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          placeholder="Paste a YouTube link"
-          data-testid="video-url"
-          className="rounded-full bg-raised px-4 py-2 outline-none placeholder:text-ink-2 focus-visible:ring-2 focus-visible:ring-ink"
-        />
-        <div className="flex gap-2">
-          <button type="submit" className="rounded-full bg-raised px-4 py-2 text-sm font-semibold hover:bg-hover">
-            Add to queue
-          </button>
-          {props.canPlayNow && (
-            <button
-              type="button"
-              onClick={() => act('now')}
-              data-testid="play-now"
-              className="rounded-full bg-accent px-4 py-2 text-sm font-bold text-on-accent"
-            >
-              Play now
-            </button>
-          )}
-        </div>
-        {error && <p className="text-sm text-ink-2">{error}</p>}
-      </form>
-    </Panel>
-  );
-}
-
-function People(props: {
-  members: Member[];
-  selfId: string | null;
-  isHost: boolean;
-  everyone: boolean;
-  onToggleEveryone: (on: boolean) => void;
-  onMakeHost: (userId: string) => void;
-  onRemove: (userId: string) => void;
-}) {
-  const statusText: Record<Member['status'], string> = {
-    idle: 'Not joined playback',
-    watching: 'Watching',
-    buffering: 'Buffering',
-    ad: 'Watching an ad',
-  };
-  return (
-    <Panel className="p-5">
-      <h2 className="font-bold">People here</h2>
-      <ul className="mt-3 flex flex-col gap-2" data-testid="members">
-        {props.members.map((m) => (
-          <li key={m.userId} className="flex items-center gap-3" data-testid="member">
-            <span
-              aria-hidden
-              className="grid size-8 shrink-0 place-items-center rounded-full bg-raised text-sm font-bold"
-            >
-              {m.name.slice(0, 1).toUpperCase()}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-semibold">
-                {m.name}
-                {m.userId === props.selfId && <span className="font-normal text-ink-2"> (you)</span>}
-                {m.isHost && <span className="ml-2 text-xs font-bold text-accent">HOST</span>}
-              </span>
-              <span className="block text-xs text-ink-2">{statusText[m.status]}</span>
-            </span>
-            {props.isHost && m.userId !== props.selfId && (
-              <span className="flex gap-1">
-                <button
-                  type="button"
-                  onClick={() => props.onMakeHost(m.userId)}
-                  className="rounded-full px-2 py-1 text-xs text-ink-2 hover:bg-hover hover:text-ink"
-                  aria-label={`Make ${m.name} the host`}
-                >
-                  Make host
-                </button>
-                <button
-                  type="button"
-                  onClick={() => props.onRemove(m.userId)}
-                  className="rounded-full px-2 py-1 text-xs text-ink-2 hover:bg-hover hover:text-ink"
-                  aria-label={`Remove ${m.name} from the room`}
-                >
-                  Remove
-                </button>
-              </span>
-            )}
-          </li>
-        ))}
-      </ul>
-      {props.isHost && (
-        <label className="mt-4 flex items-center gap-3 text-sm">
-          <input
-            type="checkbox"
-            checked={props.everyone}
-            onChange={(e) => props.onToggleEveryone(e.target.checked)}
-            data-testid="everyone-controls"
-            className="size-4 accent-accent"
-          />
-          Let everyone control playback
-        </label>
-      )}
-    </Panel>
   );
 }
 

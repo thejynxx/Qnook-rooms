@@ -32,6 +32,8 @@ export interface RoomView {
   members: Member[];
   queue: QueueItem[];
   chat: ChatMessage[];
+  /** The newest chat message that was already there on joining: those count as read. */
+  chatReadUpTo: number;
   notices: Notice[];
   /** Round trip to the room server, ms, once the clock is synced. */
   rtt: number | null;
@@ -60,6 +62,9 @@ export class LazyPlayer implements PlayerPort {
 /** Intents the page sends directly; the session fills in the protocol and playback versions. */
 type PageIntent =
   | { type: 'queueAdd'; url: string }
+  | { type: 'queueMove'; itemId: string; toIndex: number }
+  | { type: 'queueRemove'; itemId: string }
+  | { type: 'chat'; text: string }
   | { type: 'playNow'; videoId: string }
   | { type: 'setControlMode'; mode: 'host' | 'everyone' }
   | { type: 'transferHost'; userId: string }
@@ -87,6 +92,7 @@ export class RoomSession {
     members: [],
     queue: [],
     chat: [],
+    chatReadUpTo: 0,
     notices: [],
     rtt: null,
   };
@@ -105,7 +111,7 @@ export class RoomSession {
   }
 
   async connect(): Promise<void> {
-    this.closedByUs = false;
+    if (this.closedByUs) return; // A closed session stays closed; the page makes a new one.
     this.update({ status: 'connecting', reason: null });
     let ticket: string;
     try {
@@ -115,11 +121,16 @@ export class RoomSession {
         cache: 'no-store',
       });
       if (res.status === 401) return this.update({ status: 'refused', reason: 'Your sign-in expired. Sign in again.' });
-      if (!res.ok) return this.update({ status: 'closed', reason: `The site couldn’t open the room (${res.status}).` });
+      if (!res.ok) {
+        const detail = res.status === 500 ? (await res.text()).slice(0, 300) : '';
+        return this.update({ status: 'closed', reason: detail || `The site couldn’t open the room (${res.status}).` });
+      }
       ({ ticket } = (await res.json()) as { ticket: string });
     } catch {
       return this.update({ status: 'closed', reason: 'Couldn’t reach the site. Check your connection.' });
     }
+    // The page may have closed this session while the ticket was on its way: don't open a stray connection.
+    if (this.closedByUs) return;
 
     const ws = new WebSocket(`${this.roomsUrl}/rooms/${this.slug}?ticket=${encodeURIComponent(ticket)}`);
     this.ws = ws;
@@ -167,6 +178,7 @@ export class RoomSession {
           members: message.members,
           queue: message.queue,
           chat: message.chat,
+          chatReadUpTo: Math.max(this.view.chatReadUpTo, message.chat.at(-1)?.id ?? 0),
         });
         return;
       case 'state':
