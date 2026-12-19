@@ -4,7 +4,7 @@ Website where friends watch YouTube in sync, with a shared queue and chat. The f
 
 ## Current phase
 
-**Phase 1 (room server) is done.** Next: phase 2, the sync engine (pure functions in packages/protocol plus a 5-client latency simulation). Stop at the end of each phase and give the user steps to try it.
+**Phase 2 (sync engine) is done.** Next: phase 3, the room page (embedded YouTube player behind a PlayerPort adapter, Join playback, controls, dev sign-in, full CSP). Stop at the end of each phase and give the user steps to try it.
 
 ## Commands
 
@@ -13,11 +13,15 @@ Website where friends watch YouTube in sync, with a shared queue and chat. The f
 - `npm run build && npm run test:e2e`: Playwright (set `CHROME_PATH` for a local Chrome)
 - `npm run dev:rooms` (port 8787, needs `apps/rooms/.dev.vars`), `npm run dev:web` (port 3000)
 - `npm run demo:rooms`: scripted two-person walk-through against the local room server
+- `npm run demo:sync`: the sync simulation printed as a timeline (`SEED=n` to vary)
 - `npm run types -w @qnook-rooms/rooms`: regenerate `worker-configuration.d.ts` after changing `wrangler.jsonc`
 
 ## Map
 
 - `packages/protocol`: zod schemas for every message (`messages.ts`), playback state and `positionAt` (`playback.ts`), ticket claims (`ticket.ts`), limits (`limits.ts`), YouTube link parsing (`youtube.ts`), chat clean-up (`text.ts`), clock sync (`clock.ts`). Pure, unit-tested; both apps import it.
+- `packages/protocol/src/rules.ts`: the playback rules (permissions, versions, play/pause/seek/next/playNow, end of video) as pure functions. The room server and the simulation both use them; change rules here only.
+- `packages/protocol/src/sync`: `clock-sync.ts` (ping rounds), `drift.ts` (`decideSync`: what the player must do), `controller.ts` (`SyncController`: drives a `PlayerPort`, echo suppression, user-seek detection, status reports, learned leads, landing checks). Phase 3 wraps the YouTube IFrame player in a `PlayerPort`; phase 4's fake player does the same.
+- `packages/protocol/test/sim`: deterministic simulation (seeded) of the server, network, clocks and players; `scenario.ts` is the scripted session. `demo/` prints it.
 - `apps/rooms/src`: `index.ts` (routing, ticket check with jose, passes identity to the room in a header it rebuilds), `room.ts` (the `Room` Durable Object: intents, permissions, versioning, broadcasts, presence from WebSocket attachments), `store.ts` (SQLite: state, queue, chat, bans), `oembed.ts` (titles), `rate-limit.ts`.
 - `apps/rooms/test`: tests run in workerd through `@cloudflare/vitest-plugin`; `fixtures.ts` holds the test secret and a fake oEmbed served via Miniflare's `outboundService`, so tests never touch the network. `evictDurableObject` covers restarts and hibernation.
 - `apps/web`: Next.js App Router, Tailwind 4 with the Grove palette in `app/globals.css`, Figtree from `@fontsource-variable/figtree`.
@@ -30,6 +34,10 @@ Website where friends watch YouTube in sync, with a shared queue and chat. The f
 - The first person in becomes host. A ticket with role `host` (the owner) takes host back only if the current host isn't connected. Host hand-off after 30 s away is phase 6.
 - A host adding the first video to an empty room loads it paused rather than queueing it.
 - Newcomers get the snapshot only; join broadcasts skip them.
+
+## Sync numbers (packages/protocol/src/sync/drift.ts)
+
+Drift limit 0.8 s (checked each second), landing check 0.25 s (up to 2 retries after our own seek or load), resume alignment 0.1 s, paused alignment 0.15 s, 2 s hold-off after seeks, 3 s wait for the room to confirm a person's own player action. Simulation result: worst spread about 0.7 s, typical 0.1–0.4 s, 0–3 corrective seeks per person per 90 s session.
 
 ## Security and privacy (every phase)
 

@@ -2,7 +2,7 @@
 
 **Watch YouTube together, in sync.** Friends sign in with Google, join a room from a link, and see the same video at the same moment, with a shared queue and chat.
 
-> **Status: phase 1 of 7 (room server).** The room server runs rooms end to end: shared playback state, a queue, chat, host controls and rate limits, tested in Cloudflare's own runtime. The room page with the YouTube player comes in phase 3. See [the plan](#roadmap).
+> **Status: phase 2 of 7 (sync engine).** The room server runs rooms end to end, and the sync engine keeps players together: in a simulation of 5 people on 50–300 ms connections with clocks up to 10 s off, every player stays within 0.8 s of the others. The room page with the YouTube player comes in phase 3. See [the plan](#roadmap).
 
 Independent open-source project. Not affiliated with Google or YouTube.
 
@@ -35,6 +35,12 @@ With the room server running, see a room in action from a second terminal:
 npm run demo:rooms  # Alice (host) and Bob join a room, play, pause, queue, chat and more
 ```
 
+And watch the sync engine keep 5 simulated people together, second by second (no server needed):
+
+```bash
+npm run demo:sync   # SEED=2 npm run demo:sync for a different set of connections
+```
+
 Phases 0 to 4 need no accounts. Google, Neon, Cloudflare and Vercel setup comes in phase 5 and 7.
 
 ## Checks
@@ -50,12 +56,25 @@ After editing `apps/rooms/wrangler.jsonc`, regenerate the Worker types with `npm
 
 - [x] **0. Setup:** monorepo, room server skeleton with clock-sync ping, home page, tests and CI
 - [x] **1. Room server:** state, intents, permissions, versioning, snapshots, rate limits
-- [ ] **2. Sync engine:** expected position, drift correction, latency simulation
+- [x] **2. Sync engine:** expected position, drift correction, latency simulation
 - [ ] **3. Room page:** embedded YouTube player, Join playback, synced controls
 - [ ] **4. Queue, chat and presence**
 - [ ] **5. Google sign-in, rooms and room tickets**
 - [ ] **6. Reconnects and host controls**
 - [ ] **7. Polish and deploy**
+
+## How sync works
+
+The room server owns the truth: which video, playing or paused, and where it was at a moment on the server's clock. Each browser:
+
+1. **Syncs its clock** with 5 pings on joining and 5 more every 30 s, keeping the one with the shortest round trip.
+2. **Works out where the video should be:** the anchor position plus the time since, on the server's clock.
+3. **Follows every change at once,** lining up tightly (within 0.25 s) because a change is a moment of movement anyway. A paused player about to start is lined up first, so it starts where the room will be.
+4. **Checks once a second** and seeks only if more than 0.8 s off, waiting 2 s after any seek, never while buffering or during an ad.
+5. **Learns how long its seeks, loads and starts take,** and aims that far ahead, then checks where it landed.
+6. **Tells its own actions from the person's:** a player change that moves away from the room is the person's (sent to the room, or undone if they may not control playback); changes toward the room are its own and are ignored.
+
+All of it lives in [`packages/protocol/src/sync`](packages/protocol/src/sync) as plain functions and a controller with no browser or YouTube code, so it is tested directly and in the simulation.
 
 ## Room protocol
 

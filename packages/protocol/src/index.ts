@@ -6,3 +6,5 @@ export * from './playback';
 export * from './text';
 export * from './ticket';
 export * from './youtube';
+export * from './rules';
+export * from './sync';

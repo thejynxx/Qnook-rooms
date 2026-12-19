@@ -5,26 +5,32 @@ import {
   CHAT_MAX_LENGTH,
   CHAT_PER_SECOND,
   CLOSE_REMOVED,
-  END_TOLERANCE_SECONDS,
   INTENT_BURST,
   INTENTS_PER_SECOND,
   PING_BURST,
   PINGS_PER_SECOND,
   PROTOCOL_VERSION,
+  RULE_MESSAGES,
   QUEUE_MAX,
   SNAPSHOT_CHAT,
+  applyEnded,
+  applyPlaybackIntent,
+  canControl,
+  change,
   cleanChatText,
   codePointLength,
   identitySchema,
   initialPlaybackState,
+  loadVideo,
   parseClientMessage,
   parseVideoId,
-  positionAt,
   type ErrorCode,
   type Identity,
   type Intent,
+  type LoadableVideo,
   type Member,
   type MemberStatus,
+  type PlaybackIntent,
   type PlaybackState,
   type ServerMessage,
 } from '@qnook-rooms/protocol';
@@ -125,7 +131,7 @@ export class Room extends DurableObject<Env> {
     const { hostId } = this.state;
     if (hostId === identity.userId) return false;
     const claim = hostId === null || (identity.role === 'host' && !this.isConnected(hostId));
-    if (claim) this.commit({ hostId: identity.userId });
+    if (claim) this.save(change(this.state, { hostId: identity.userId }));
     return claim;
   }
 
@@ -185,53 +191,24 @@ export class Room extends DurableObject<Env> {
 
   private async handle(ws: WebSocket, me: Attachment, intent: Intent): Promise<void> {
     switch (intent.type) {
-      case 'play': {
-        this.requireControl(me);
-        this.requireVersion(intent.version);
-        this.requireVideo();
-        if (this.state.status === 'playing') return;
-        this.commit({ status: 'playing', anchorServerTime: Date.now() });
-        this.broadcastState();
+      case 'play':
+      case 'pause':
+      case 'next':
+        this.applyRule(me, intent);
         return;
-      }
-      case 'pause': {
-        this.requireControl(me);
-        this.requireVersion(intent.version);
-        this.requireVideo();
-        if (this.state.status === 'paused') return;
-        const now = Date.now();
-        this.commit({ status: 'paused', anchorPosition: positionAt(this.state, now), anchorServerTime: now });
-        this.broadcastState();
+      case 'seek':
+        this.applyRule(me, { type: 'seek', version: intent.version, position: intent.position });
         return;
-      }
-      case 'seek': {
-        this.requireControl(me);
-        this.requireVersion(intent.version);
-        this.requireVideo();
-        this.commit({ anchorPosition: intent.position, anchorServerTime: Date.now() });
-        this.broadcastState();
-        return;
-      }
-      case 'next': {
-        this.requireControl(me);
-        this.requireVersion(intent.version);
-        const item = this.store.shiftQueue();
-        if (!item) throw new IntentError('queue_empty', 'The queue is empty');
-        this.load(item.videoId, item.title, item.channel, 'playing');
-        this.broadcastState();
-        this.broadcastQueue();
-        return;
-      }
       case 'playNow': {
-        this.requireControl(me);
-        this.requireVersion(intent.version);
+        // Check before spending a network lookup, then again after it: other intents may have run meanwhile.
+        this.applyRule(me, { type: 'play', version: intent.version }, true);
         const video = await lookupVideo(intent.videoId);
         if (!video.ok) throw videoError(video.code);
-        // The lookup awaited the network, so other intents may have changed the room meanwhile.
-        this.requireControl(me);
-        this.requireVersion(intent.version);
-        this.load(intent.videoId, video.title, video.channel, 'playing');
-        this.broadcastState();
+        this.applyRule(me, {
+          type: 'playNow',
+          version: intent.version,
+          video: { videoId: intent.videoId, title: video.title, channel: video.channel },
+        });
         return;
       }
       case 'queueAdd': {
@@ -250,8 +227,8 @@ export class Room extends DurableObject<Env> {
           addedAt: Date.now(),
         };
         // An empty room loads the first video, paused, if this person could have started it anyway.
-        if (this.state.videoId === null && this.canControl(me)) {
-          this.load(videoId, video.title, video.channel, 'paused');
+        if (this.state.videoId === null && canControl(this.state, me.userId)) {
+          this.save(loadVideo(this.state, { videoId, title: video.title, channel: video.channel }, 'paused', Date.now()));
           this.broadcastState();
           return;
         }
@@ -260,7 +237,7 @@ export class Room extends DurableObject<Env> {
         return;
       }
       case 'queueMove': {
-        this.requireControl(me);
+        if (!canControl(this.state, me.userId)) throw new IntentError('forbidden', RULE_MESSAGES.forbiddenControl);
         const ids = this.store.queue().map((item) => item.id);
         const from = ids.indexOf(intent.itemId);
         if (from === -1) throw new IntentError('not_found', 'That video is no longer in the queue');
@@ -275,7 +252,7 @@ export class Room extends DurableObject<Env> {
       case 'queueRemove': {
         const item = this.store.queue().find((i) => i.id === intent.itemId);
         if (!item) throw new IntentError('not_found', 'That video is no longer in the queue');
-        if (!this.canControl(me) && item.addedBy.userId !== me.userId) {
+        if (!canControl(this.state, me.userId) && item.addedBy.userId !== me.userId) {
           throw new IntentError('forbidden', 'Only the host can remove videos other people added');
         }
         this.store.removeFromQueue(item.id);
@@ -292,18 +269,14 @@ export class Room extends DurableObject<Env> {
         this.broadcast({ v: PROTOCOL_VERSION, type: 'chat', message });
         return;
       }
-      case 'setControlMode': {
-        this.requireHost(me);
-        if (this.state.controlMode === intent.mode) return;
-        this.commit({ controlMode: intent.mode });
-        this.broadcastState();
+      case 'setControlMode':
+        this.applyRule(me, { type: 'setControlMode', version: intent.version, mode: intent.mode });
         return;
-      }
       case 'transferHost': {
         this.requireHost(me);
         if (intent.userId === me.userId) throw new IntentError('invalid', 'You’re already the host');
         if (!this.isConnected(intent.userId)) throw new IntentError('not_found', 'That person isn’t in the room');
-        this.commit({ hostId: intent.userId });
+        this.save(change(this.state, { hostId: intent.userId }));
         this.broadcastState();
         this.broadcastMembers();
         return;
@@ -330,47 +303,44 @@ export class Room extends DurableObject<Env> {
     }
   }
 
-  /**
-   * A player says the video ended. Moves on only if the room's own clock agrees it is within
-   * END_TOLERANCE_SECONDS of the end, so one early or stale report can't skip for everyone.
-   * Reports that don't qualify are ignored without an error: they are normal near a change.
-   */
+  /** "ended" reports that don't qualify are ignored without an error: they are normal near a change. */
   private handleEnded(version: number, duration: number | undefined): void {
-    if (version !== this.state.version || this.state.status !== 'playing' || duration === undefined) return;
-    const now = Date.now();
-    if (positionAt(this.state, now) < duration - END_TOLERANCE_SECONDS) return;
-    const item = this.store.shiftQueue();
-    if (item) {
-      this.load(item.videoId, item.title, item.channel, 'playing');
-      this.broadcastQueue();
-    } else {
-      this.commit({ status: 'paused', anchorPosition: duration, anchorServerTime: now });
-    }
+    const upNext = this.store.queue()[0] ?? null;
+    const result = applyEnded(this.state, { version, duration }, Date.now(), upNext);
+    if (result.action === 'ignore') return;
+    this.save(result.state);
+    const advanced = result.action === 'advance' && upNext !== null;
+    if (advanced) this.store.removeFromQueue(upNext.id);
     this.broadcastState();
+    if (advanced) this.broadcastQueue();
   }
 
   // ---------- Rules ----------
 
-  private canControl(me: Attachment): boolean {
-    return this.state.controlMode === 'everyone' || this.state.hostId === me.userId;
-  }
-
-  private requireControl(me: Attachment): void {
-    if (!this.canControl(me)) throw new IntentError('forbidden', 'Only the host controls playback right now');
+  /**
+   * Runs a playback intent through the shared rules (packages/protocol/src/rules.ts). Refusals become
+   * errors for the sender; changes are saved and sent to everyone. With `checkOnly`, nothing is applied.
+   */
+  private applyRule(me: Attachment, intent: PlaybackIntent, checkOnly = false): void {
+    const queued = intent.type === 'next' ? (this.store.queue()[0] ?? null) : null;
+    const upNext: LoadableVideo | null = queued
+      ? { videoId: queued.videoId, title: queued.title, channel: queued.channel }
+      : null;
+    const result = applyPlaybackIntent(this.state, intent, { userId: me.userId, now: Date.now(), upNext });
+    if (!result.ok) {
+      // A check before playNow's lookup only cares about permission and version, not the current video.
+      if (checkOnly && result.code === 'nothing_playing') return;
+      throw new IntentError(result.code, result.message);
+    }
+    if (checkOnly || !result.changed) return;
+    this.save(result.state);
+    if (queued) this.store.removeFromQueue(queued.id);
+    this.broadcastState();
+    if (queued) this.broadcastQueue();
   }
 
   private requireHost(me: Attachment): void {
-    if (this.state.hostId !== me.userId) throw new IntentError('forbidden', 'Only the host can do that');
-  }
-
-  private requireVersion(version: number): void {
-    if (version !== this.state.version) {
-      throw new IntentError('stale', 'The room changed before that arrived; here’s the latest');
-    }
-  }
-
-  private requireVideo(): void {
-    if (this.state.videoId === null) throw new IntentError('nothing_playing', 'Add a video first');
+    if (this.state.hostId !== me.userId) throw new IntentError('forbidden', RULE_MESSAGES.forbiddenHost);
   }
 
   private requireQueueSpace(): void {
@@ -381,14 +351,9 @@ export class Room extends DurableObject<Env> {
 
   // ---------- State ----------
 
-  /** Applies a change, bumps the version and saves it. */
-  private commit(change: Partial<Omit<PlaybackState, 'version'>>): void {
-    this.state = { ...this.state, ...change, version: this.state.version + 1 };
-    this.store.saveState(this.state);
-  }
-
-  private load(videoId: string, title: string | null, channel: string | null, status: PlaybackState['status']): void {
-    this.commit({ videoId, title, channel, status, anchorPosition: 0, anchorServerTime: Date.now() });
+  private save(state: PlaybackState): void {
+    this.state = state;
+    this.store.saveState(state);
   }
 
   private isConnected(userId: string): boolean {
